@@ -175,17 +175,25 @@
     var hold = holdDaysFor(p.age_days);
     var gas = gasFor(chain);
     var plan = planFor(p, capital, chain);
+    var weeks = Math.ceil(hold / 7);
+    var halfway = Math.max(7, Math.floor(hold / 2));
+    var gasTotal = gas.setup + 2 * gas.action + weeks * gas.weekly;
+    var wide = (p.chains || []).length >= 3;
     return [
-      { text: "Open a fresh wallet for " + p.name + " alone, back its seed phrase up offline, and fund it with " + gas.asset + " on " + chain + "; never farm from a wallet that holds other funds.",
-        cost: "about " + usd(gas.setup) + " of gas to fund and make the first transaction", time: '10 minutes' },
+      { text: "Today, before anything else: open a fresh wallet for " + p.name + " alone, back its seed phrase up offline, fund it with " + gas.asset + " on " + chain + ", and register the wallet on " + p.name + "'s own points or rewards page; never farm from a wallet that holds other funds.",
+        cost: "about " + usd(gas.setup) + " of gas to fund and register", time: '15 minutes today' },
       { text: plan.main, cost: usd(capital) + " of capital plus about " + usd(gas.action) + " of gas on " + chain, time: '20 minutes to set up' },
       { text: plan.second, cost: "about " + usd(gas.action) + " of gas, and no new capital unless the step says so", time: '15 minutes' },
-      { text: "Every week of the hold, " + plan.weekly + " on " + p.name + ", so the wallet is active in each weekly snapshot the protocol takes.",
-        cost: "about " + usd(gas.weekly) + " of gas a week on " + chain, time: '10 minutes a week' },
-      { text: "Hold the position untouched for at least " + hold + " days; a farm younger than that is one snapshot deep and reads as a drive-by.",
-        cost: "the " + usd(capital) + " stays in the position for the whole hold", time: hold + ' days' },
-      { text: "When the hold ends, open " + p.name + "'s own points or rewards page, screenshot the balance for your farm log, and unwind only through the protocol's own app.",
-        cost: 'nothing to check, and never pay anyone to claim, unlock or boost a reward', time: '15 minutes' }
+      { text: wide
+          ? "Every week for " + weeks + " weeks, " + plan.weekly + " on " + p.name + "; in alternate weeks also make one small transaction on " + p.chains[1] + ", the protocol's second chain, so the wallet is active in each weekly snapshot on more than one chain."
+          : "Every week for " + weeks + " weeks, " + plan.weekly + " on " + p.name + ", so the wallet is active in each weekly snapshot the protocol takes.",
+        cost: "about " + usd(gas.weekly) + " of gas a week on " + chain + ", " + usd(gas.weekly * weeks) + " across the whole hold", time: '10 minutes a week' },
+      { text: "At day " + halfway + ", the halfway check: open " + p.name + "'s points or rewards page, confirm the position and the weekly actions are credited, screenshot the balance for the farm log, and fix any missed week before it becomes two.",
+        cost: 'nothing to check; never pay anyone to restore, unlock or boost a balance', time: '10 minutes' },
+      { text: "Hold the position untouched for the rest of the " + hold + " days; a farm younger than that is one snapshot deep and reads as a drive-by.",
+        cost: "the " + usd(capital) + " stays in the position for the whole hold", time: hold + ' days in total' },
+      { text: "When the hold ends, unwind only through " + p.name + "'s own app and close the log: the whole farm cost about " + usd(gasTotal) + " of gas on " + chain + " plus the " + usd(capital) + " of capital, which comes back out with the position.",
+        cost: "about " + usd(gasTotal) + " of gas all-in, " + usd(capital) + " of capital returned on unwind", time: '15 minutes at the end' }
     ].map(stepText);
   }
 
@@ -329,7 +337,8 @@
         el('td', { class: 'num', text: fmtMult(r.category_multiple) }),
         el('td', null, el('div', { class: 'implied' },
           el('div', { class: 'bar', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(3, Math.round((r.implied_value_usd / max) * 100)) + '%' })),
-          el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) })
+          el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) }),
+          el('span', { class: 'sub range', text: fmtUsd(r.implied_low_usd) + ' – ' + fmtUsd(r.implied_high_usd) })
         ))
       );
       tbody.appendChild(tr);
@@ -392,12 +401,54 @@
         'implied = round( tvl x category_multiple x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') x (1 + ' + m.breadth_per_chain + ' x min(chains - 1, ' + m.breadth_max_extra + ')) )'
       ),
       el('div', { class: 'mults' }, multRows),
-      el('p', { class: 'sub', text: 'Age is the time since the protocol was first listed: how long it has run with no token. An unlisted age uses ' + m.unknown_age_days + ' days. The early radar scores every pre-token protocol below the watchlist floor and carries the strongest ' + DATA.early_size + ' by implied value.' })
+      el('p', { class: 'sub', text: 'Age is the time since the protocol was first listed: how long it has run with no token. An unlisted age uses ' + m.unknown_age_days + ' days. The early radar scores every pre-token protocol below the watchlist floor and carries the strongest ' + DATA.early_size + ' by implied value.' }),
+      el('p', { class: 'sub', text: 'Each row also carries a range: the same formula priced at its category\'s first and third quartile multiples, shrunk and clamped exactly like the median. The ranking never uses the range; it shows how unevenly the market prices the category, so a single number is never asked to carry more certainty than the snapshot holds.' })
     );
   }
 
   var dialog = el('dialog', { class: 'detail', id: 'detail', 'aria-labelledby': 'detail-title' });
   dialog.addEventListener('close', function () { state.selected = null; writeHash(); });
+
+  // The value range as one picture: a log-scale track, the quartile band across it, and the point
+  // estimate marked inside its own band. The band is the same formula at the category's first and
+  // third quartile multiples, so a wide band means the market prices this category unevenly.
+  function rangeBlock(row) {
+    var lo = Math.max(1, row.implied_low_usd * 0.8);
+    var hi = row.implied_high_usd * 1.25;
+    function pos(v) {
+      var t = (Math.log(v) - Math.log(lo)) / (Math.log(hi) - Math.log(lo));
+      return Math.min(100, Math.max(0, t * 100));
+    }
+    var band = el('div', { class: 'rangeband', 'aria-hidden': 'true', style: 'left:' + pos(row.implied_low_usd).toFixed(1) + '%;width:' + Math.max(2, pos(row.implied_high_usd) - pos(row.implied_low_usd)).toFixed(1) + '%' });
+    var mark = el('div', { class: 'rangemark', 'aria-hidden': 'true', style: 'left:' + pos(row.implied_value_usd).toFixed(1) + '%' });
+    return el('div', { class: 'rangeblock' },
+      el('div', { class: 'rangehead' },
+        el('span', { text: 'Implied range at the category quartiles (' + fmtMult(row.multiple_p25) + ' – ' + fmtMult(row.multiple_p75) + ')' }),
+        el('b', { class: 'num', text: fmtUsd(row.implied_low_usd) + ' – ' + fmtUsd(row.implied_high_usd) })
+      ),
+      el('div', { class: 'rangetrack' }, band, mark)
+    );
+  }
+
+  // Each adjustment as a bar against 1.00 (no effect): the reader sees at a glance whether this
+  // row's rank is carried by its size, its growth, its age or its spread across chains.
+  function factorBlock(row) {
+    function factor(label, mult, note) {
+      var pct = Math.min(100, Math.max(2, ((mult - 0.4) / 1.4) * 100));
+      return el('div', { class: 'factor' },
+        el('span', { class: 'factor-label', text: label }),
+        el('div', { class: 'factor-track', 'aria-hidden': 'true' }, el('i', { style: 'width:' + pct.toFixed(1) + '%' })),
+        el('b', { class: 'num', text: 'x' + Number(mult).toFixed(3) }),
+        el('span', { class: 'sub', text: note })
+      );
+    }
+    return el('div', { class: 'factors' },
+      el('span', { class: 'factor-label head', text: 'What moves this row' }),
+      factor('Growth', row.growth_multiplier, fmtPct(row.change_7d) + ' in seven days, half weight'),
+      factor('Maturity', row.maturity_multiplier, fmtAge(row.age_days) + ' run with no token'),
+      factor('Breadth', row.breadth_multiplier, (row.chains || []).length + ((row.chains || []).length === 1 ? ' chain' : ' chains') + ' spanned')
+    );
+  }
 
   function openDetail(slug) {
     var row = DATA.rows.filter(function (r) { return r.slug === slug; })[0];
@@ -428,7 +479,9 @@
         el('div', null, el('span', { text: 'Breadth multiplier' }), el('b', { class: 'num', text: String(row.breadth_multiplier) })),
         el('div', null, el('span', { text: 'Implied value' }), el('b', { class: 'num big', text: fmtUsd(row.implied_value_usd) }))
       ),
-      el('p', { class: 'sub', text: 'Priced at ' + fmtMult(row.category_multiple) + ': the shrunk median of ' + row.category_peers + ' tokenised ' + (row.category || 'uncategorised') + ' peer' + (row.category_peers === 1 ? '' : 's') + ' in this snapshot (global median ' + fmtMult(DATA.global_multiple) + '). The page recomputes this row as ' + fmtUsd(recomputed) + (recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' This is an estimate, not a price.' })
+      el('p', { class: 'sub', text: 'Priced at ' + fmtMult(row.category_multiple) + ': the shrunk median of ' + row.category_peers + ' tokenised ' + (row.category || 'uncategorised') + ' peer' + (row.category_peers === 1 ? '' : 's') + ' in this snapshot (global median ' + fmtMult(DATA.global_multiple) + '). The page recomputes this row as ' + fmtUsd(recomputed) + (recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' This is an estimate, not a price.' }),
+      rangeBlock(row),
+      factorBlock(row)
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm plan' }),

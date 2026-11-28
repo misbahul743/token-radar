@@ -117,7 +117,7 @@ td.rank.top { color: var(--gold); font-weight: 700; }
 .neg { color: var(--negative); }
 .bar { width: 110px; height: 6px; border-radius: 3px; background: #1a261f; overflow: hidden; }
 .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent-dim), var(--accent)); }
-.implied { display: flex; align-items: center; gap: var(--step-2); }
+.implied { display: flex; align-items: center; gap: var(--step-2); flex-wrap: wrap; }
 .status { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .status.live::before { background: var(--gold); }
@@ -156,6 +156,21 @@ td.rank.top { color: var(--gold); font-weight: 700; }
 .equation { display: grid; gap: var(--step-2); font-family: var(--font-num); font-size: 13px; }
 .equation div { display: flex; justify-content: space-between; gap: var(--step-3); }
 .equation span { color: var(--muted); }
+.implied .range { flex-basis: 100%; margin-left: calc(110px + var(--step-2)); font-family: var(--font-num); }
+.rangeblock { margin-top: var(--step-4); display: grid; gap: var(--step-2); }
+.rangehead { display: flex; justify-content: space-between; gap: var(--step-3); align-items: baseline; font-size: 12px; color: var(--muted); }
+.rangehead b { color: var(--ink); font-weight: 500; }
+.rangetrack { position: relative; height: 10px; border-radius: 5px; background: #1a261f; }
+.rangeband { position: absolute; top: 0; height: 100%; border-radius: 5px; background: linear-gradient(90deg, var(--accent-dim), var(--accent)); opacity: 0.55; }
+.rangemark { position: absolute; top: -3px; width: 2px; height: 16px; background: var(--gold); border-radius: 1px; transform: translateX(-1px); }
+.factors { margin-top: var(--step-4); display: grid; gap: var(--step-2); }
+.factor { display: grid; grid-template-columns: 74px 1fr 52px; gap: var(--step-1) var(--step-2); align-items: center; font-size: 12px; }
+.factor .sub { grid-column: 2 / 4; }
+.factor-label { color: var(--muted); font-size: 12px; }
+.factor-label.head { color: var(--accent); font-family: var(--font-num); font-size: 13px; letter-spacing: 0.1em; text-transform: uppercase; }
+.factor-track { height: 6px; border-radius: 3px; background: #1a261f; overflow: hidden; }
+.factor-track i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent-dim), var(--accent)); }
+.factor b { font-weight: 500; text-align: right; }
 .steps { margin: 0; padding-left: var(--step-5); display: grid; gap: var(--step-3); }
 .steps li { padding-left: var(--step-1); }
 .steps li::marker { color: var(--accent); font-family: var(--font-num); }

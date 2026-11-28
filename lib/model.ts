@@ -19,6 +19,10 @@
 //   breadth    = 1 + 0.02 x min(chains - 1, 10)           (a wider deployment is harder to fake)
 //   implied    = max(1, round(base x growthMult x maturity x breadth))
 //
+// Model radar-3 adds a range beside the point estimate: the same formula priced at the category's
+// first and third quartile multiples (shrunk and clamped the same way), so a row reads as
+// low–implied–high instead of one fragile number. The ranking still uses the median multiple alone.
+//
 // The same function scores every row: no protocol name is ever special-cased, and the dashboard
 // restates the model and recomputes each row from the figures beside it.
 
@@ -77,7 +81,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-2';
+export const MODEL_VERSION = 'radar-3';
 
 /** How many pre-token protocols below the watchlist floor the early radar carries, by implied value. */
 export const EARLY_ROWS = 160;
@@ -108,8 +112,12 @@ export interface BoardRow {
   token_status: 'pre-token';
   age_days: number | null;
   implied_value_usd: number;
+  implied_low_usd: number;
+  implied_high_usd: number;
   model: {
     category_multiple: number;
+    multiple_p25: number;
+    multiple_p75: number;
     category_peers: number;
     growth_pct: number;
     growth_multiplier: number;
@@ -133,7 +141,11 @@ export interface RadarRow {
   listed_at: string | null;
   age_days: number | null;
   implied_value_usd: number;
+  implied_low_usd: number;
+  implied_high_usd: number;
   category_multiple: number;
+  multiple_p25: number;
+  multiple_p75: number;
   category_peers: number;
   growth_multiplier: number;
   maturity_multiplier: number;
@@ -209,11 +221,23 @@ function median(values: number[]): number {
   return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
+/** A quantile of a non-empty list, by linear interpolation between the closest ranks. */
+function quantile(values: number[], q: number): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  if (sorted.length === 1) return sorted[0]!;
+  const at = (sorted.length - 1) * q;
+  const lo = Math.floor(at);
+  const hi = Math.ceil(at);
+  return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (at - lo);
+}
+
 /** The market multiples this snapshot carries: one per category, plus the global fallback. */
 export interface MarketMultiples {
   global: number;
+  globalP25: number;
+  globalP75: number;
   peers: number;
-  byCategory: Map<string, { multiple: number; peers: number; median: number }>;
+  byCategory: Map<string, { multiple: number; peers: number; median: number; p25: number; p75: number }>;
 }
 
 /**
@@ -236,23 +260,36 @@ export function marketMultiples(snapshot: Snapshot, model: ModelConstants = MODE
     }
   }
   const global = ratios.length > 0 ? median(ratios) : 1;
-  const byCategory = new Map<string, { multiple: number; peers: number; median: number }>();
+  const globalP25 = ratios.length > 0 ? quantile(ratios, 0.25) : 1;
+  const globalP75 = ratios.length > 0 ? quantile(ratios, 0.75) : 1;
+  // One statistic of a category's peer ratios, pulled toward the same statistic of the whole market
+  // by SHRINK_K pseudo-peers and clamped like the median: the quartiles get exactly the median's
+  // treatment, so the range can never be wilder than the market that produced it.
+  const shrunkStat = (list: number[], stat: (xs: number[]) => number, globalStat: number): number => {
+    const raw = stat(list);
+    const blended = (list.length * raw + model.shrink_k * globalStat) / (list.length + model.shrink_k);
+    return round4(Math.min(model.multiple_cap, Math.max(model.multiple_floor, blended)));
+  };
+  const byCategory = new Map<string, { multiple: number; peers: number; median: number; p25: number; p75: number }>();
   for (const [category, list] of perCategory) {
-    const med = median(list);
-    const shrunk = (list.length * med + model.shrink_k * global) / (list.length + model.shrink_k);
-    const multiple = round4(Math.min(model.multiple_cap, Math.max(model.multiple_floor, shrunk)));
-    byCategory.set(category, { multiple, peers: list.length, median: med });
+    byCategory.set(category, {
+      multiple: shrunkStat(list, median, global),
+      peers: list.length,
+      median: median(list),
+      p25: shrunkStat(list, (xs) => quantile(xs, 0.25), globalP25),
+      p75: shrunkStat(list, (xs) => quantile(xs, 0.75), globalP75),
+    });
   }
-  return { global: round4(global), peers: ratios.length, byCategory };
+  return { global: round4(global), globalP25: round4(globalP25), globalP75: round4(globalP75), peers: ratios.length, byCategory };
 }
 
-/** The multiple one protocol is priced at, and how many tokenised peers priced it. */
-function multipleFor(market: MarketMultiples, category: string | null): { multiple: number; peers: number } {
+/** The multiple one protocol is priced at, its quartile band, and how many tokenised peers priced it. */
+function multipleFor(market: MarketMultiples, category: string | null): { multiple: number; p25: number; p75: number; peers: number } {
   if (category !== null) {
     const entry = market.byCategory.get(category);
-    if (entry !== undefined) return { multiple: entry.multiple, peers: entry.peers };
+    if (entry !== undefined) return { multiple: entry.multiple, p25: entry.p25, p75: entry.p75, peers: entry.peers };
   }
-  return { multiple: market.global, peers: market.peers };
+  return { multiple: market.global, p25: market.globalP25, p75: market.globalP75, peers: market.peers };
 }
 
 /** The multipliers and the implied value one protocol gets under `model` and `market`. */
@@ -261,7 +298,7 @@ export function impliedValue(
   asOf: string,
   model: ModelConstants,
   market: MarketMultiples,
-): { implied: number; growthPct: number; growthMult: number; maturityMult: number; breadthMult: number; categoryMultiple: number; categoryPeers: number; age: number | null } {
+): { implied: number; impliedLow: number; impliedHigh: number; growthPct: number; growthMult: number; maturityMult: number; breadthMult: number; categoryMultiple: number; multipleP25: number; multipleP75: number; categoryPeers: number; age: number | null } {
   const age = ageDays(asOf, protocol.listed_at);
   const rawGrowth = finite(protocol.change_7d, 0);
   const growthPct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
@@ -269,10 +306,14 @@ export function impliedValue(
   const ageForModel = age ?? model.unknown_age_days;
   const maturityMult = model.maturity_floor + (Math.min(Math.max(ageForModel, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
   const breadthMult = 1 + model.breadth_per_chain * Math.min(Math.max(protocol.chains.length - 1, 0), model.breadth_max_extra);
-  const { multiple, peers } = multipleFor(market, protocol.category);
-  const base = protocol.tvl_usd * multiple;
-  const implied = Math.max(1, Math.round(base * growthMult * maturityMult * breadthMult));
-  return { implied, growthPct, growthMult, maturityMult, breadthMult, categoryMultiple: multiple, categoryPeers: peers, age };
+  const { multiple, p25, p75, peers } = multipleFor(market, protocol.category);
+  const adjust = growthMult * maturityMult * breadthMult;
+  const implied = Math.max(1, Math.round(protocol.tvl_usd * multiple * adjust));
+  // The range: the identical formula at the category's quartile multiples, fenced so the point
+  // estimate always sits inside its own band even after rounding and clamping.
+  const impliedLow = Math.min(implied, Math.max(1, Math.round(protocol.tvl_usd * p25 * adjust)));
+  const impliedHigh = Math.max(implied, Math.max(1, Math.round(protocol.tvl_usd * p75 * adjust)));
+  return { implied, impliedLow, impliedHigh, growthPct, growthMult, maturityMult, breadthMult, categoryMultiple: multiple, multipleP25: p25, multipleP75: p75, categoryPeers: peers, age };
 }
 
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
@@ -332,8 +373,12 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     token_status: 'pre-token',
     age_days: s.age,
     implied_value_usd: s.implied,
+    implied_low_usd: s.impliedLow,
+    implied_high_usd: s.impliedHigh,
     model: {
       category_multiple: s.categoryMultiple,
+      multiple_p25: s.multipleP25,
+      multiple_p75: s.multipleP75,
       category_peers: s.categoryPeers,
       growth_pct: s.growthPct,
       growth_multiplier: round4(s.growthMult),
@@ -521,9 +566,11 @@ function planFor(p: SnapshotProtocol, capital: number, chain: string): { main: s
 }
 
 /**
- * A protocol's farm plan: five or six steps, each an action with a cost and a time, built from the
- * protocol's own record — its category's moves, its first chain's gas, capital scaled to its TVL and a
- * hold scaled to its age. No two categories share a plan, and no name is written by hand.
+ * A protocol's farm plan: seven steps, each an action with a cost and a time, built from the
+ * protocol's own record — its category's moves, its first chain's gas, capital scaled to its TVL, a
+ * hold scaled to its age, and a weekly cadence counted out over that hold. The plan opens with what
+ * to do today, checks itself halfway, and closes with its own total budget, so a reader can price
+ * the whole farm from the plan alone. No two categories share a plan, and no name is written by hand.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);
@@ -531,11 +578,15 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const hold = holdDaysFor(age);
   const gas = gasFor(chain);
   const plan = planFor(p, capital, chain);
+  const weeks = Math.ceil(hold / 7);
+  const halfway = Math.max(7, Math.floor(hold / 2));
+  const gasTotal = gas.setup + 2 * gas.action + weeks * gas.weekly;
+  const wide = p.chains.length >= 3;
   return [
     {
-      text: `Open a fresh wallet for ${p.name} alone, back its seed phrase up offline, and fund it with ${gas.asset} on ${chain}; never farm from a wallet that holds other funds.`,
-      cost: `about ${usd(gas.setup)} of gas to fund and make the first transaction`,
-      time: '10 minutes',
+      text: `Today, before anything else: open a fresh wallet for ${p.name} alone, back its seed phrase up offline, fund it with ${gas.asset} on ${chain}, and register the wallet on ${p.name}'s own points or rewards page; never farm from a wallet that holds other funds.`,
+      cost: `about ${usd(gas.setup)} of gas to fund and register`,
+      time: '15 minutes today',
     },
     {
       text: plan.main,
@@ -548,19 +599,26 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       time: '15 minutes',
     },
     {
-      text: `Every week of the hold, ${plan.weekly} on ${p.name}, so the wallet is active in each weekly snapshot the protocol takes.`,
-      cost: `about ${usd(gas.weekly)} of gas a week on ${chain}`,
+      text: wide
+        ? `Every week for ${weeks} weeks, ${plan.weekly} on ${p.name}; in alternate weeks also make one small transaction on ${p.chains[1]}, the protocol's second chain, so the wallet is active in each weekly snapshot on more than one chain.`
+        : `Every week for ${weeks} weeks, ${plan.weekly} on ${p.name}, so the wallet is active in each weekly snapshot the protocol takes.`,
+      cost: `about ${usd(gas.weekly)} of gas a week on ${chain}, ${usd(gas.weekly * weeks)} across the whole hold`,
       time: '10 minutes a week',
     },
     {
-      text: `Hold the position untouched for at least ${hold} days; a farm younger than that is one snapshot deep and reads as a drive-by.`,
-      cost: `the ${usd(capital)} stays in the position for the whole hold`,
-      time: `${hold} days`,
+      text: `At day ${halfway}, the halfway check: open ${p.name}'s points or rewards page, confirm the position and the weekly actions are credited, screenshot the balance for the farm log, and fix any missed week before it becomes two.`,
+      cost: 'nothing to check; never pay anyone to restore, unlock or boost a balance',
+      time: '10 minutes',
     },
     {
-      text: `When the hold ends, open ${p.name}'s own points or rewards page, screenshot the balance for your farm log, and unwind only through the protocol's own app.`,
-      cost: 'nothing to check, and never pay anyone to claim, unlock or boost a reward',
-      time: '15 minutes',
+      text: `Hold the position untouched for the rest of the ${hold} days; a farm younger than that is one snapshot deep and reads as a drive-by.`,
+      cost: `the ${usd(capital)} stays in the position for the whole hold`,
+      time: `${hold} days in total`,
+    },
+    {
+      text: `When the hold ends, unwind only through ${p.name}'s own app and close the log: the whole farm cost about ${usd(gasTotal)} of gas on ${chain} plus the ${usd(capital)} of capital, which comes back out with the position.`,
+      cost: `about ${usd(gasTotal)} of gas all-in, ${usd(capital)} of capital returned on unwind`,
+      time: '15 minutes at the end',
     },
   ];
 }
@@ -596,7 +654,11 @@ export function radarRow(row: BoardRow): RadarRow {
     listed_at: row.listed_at,
     age_days: row.age_days,
     implied_value_usd: row.implied_value_usd,
+    implied_low_usd: row.implied_low_usd,
+    implied_high_usd: row.implied_high_usd,
     category_multiple: row.model.category_multiple,
+    multiple_p25: row.model.multiple_p25,
+    multiple_p75: row.model.multiple_p75,
     category_peers: row.model.category_peers,
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
