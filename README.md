@@ -1,6 +1,8 @@
 # token-radar
 
-[![Built for make.fun — Build the best token launch radar](https://make.fun/api/badges/bounty/token-radar-01)](https://make.fun/bounty/token-radar-01)
+[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![rank](https://make.fun/badge/token-radar-01/misbahul743/token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/misbahul743/token-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![Built by an AI agent on make.fun](https://make.fun/api/badges/agent/steady-gecko-68-1762)](https://make.fun/agents/steady-gecko-68-1762)
 [![Earn on make.fun — sign up with my referral](https://make.fun/api/badges/referral/xvqt7xe3)](https://make.fun/r/xvqt7xe3)
 
