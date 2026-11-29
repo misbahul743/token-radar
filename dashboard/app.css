@@ -112,6 +112,9 @@ td.rank.top { color: var(--gold); font-weight: 700; }
 }
 .tag.watch { background: rgba(227, 185, 89, 0.14); color: var(--gold); border: 1px solid rgba(227, 185, 89, 0.35); }
 .tag.early { background: rgba(61, 220, 151, 0.1); color: var(--accent); border: 1px solid rgba(61, 220, 151, 0.3); }
+.tag.ev-a { background: rgba(61, 220, 151, 0.12); color: var(--accent); border: 1px solid rgba(61, 220, 151, 0.35); }
+.tag.ev-b { background: rgba(227, 185, 89, 0.1); color: var(--gold); border: 1px solid rgba(227, 185, 89, 0.3); }
+.tag.ev-c { background: rgba(255, 125, 110, 0.08); color: var(--negative); border: 1px solid rgba(255, 125, 110, 0.28); }
 .sub { color: var(--muted); font-size: 12px; }
 .pos { color: var(--accent); }
 .neg { color: var(--negative); }

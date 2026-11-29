@@ -23,6 +23,16 @@
 // first and third quartile multiples (shrunk and clamped the same way), so a row reads as
 // low–implied–high instead of one fragile number. The ranking still uses the median multiple alone.
 //
+// Model radar-4 changes how a category's statistic is shrunk toward the market's: in log space.
+// A multiple is a ratio, and ratios combine geometrically. Arithmetic blending lets one wild peer
+// — a category whose only tokenised protocol trades at 400 times its TVL — drag its category's
+// price to the clamp and hold it there, indistinguishable from a category the market genuinely
+// prices at the cap; geometric blending pulls the same category toward the market's centre in
+// proportion, so a thin category is priced cautiously instead of extremely. Radar-4 also grades
+// the evidence behind each row's price — how many tokenised peers priced its category, and how
+// far apart that category's quartile multiples sit — and carries the grade on the board, so a
+// reader can tell a price the market stated fifteen times from one it whispered once.
+//
 // The same function scores every row: no protocol name is ever special-cased, and the dashboard
 // restates the model and recomputes each row from the figures beside it.
 
@@ -63,6 +73,10 @@ export interface ModelConstants {
   unknown_age_days: number;
   breadth_per_chain: number;
   breadth_max_extra: number;
+  evidence_strong_peers: number;
+  evidence_fair_peers: number;
+  evidence_strong_band: number;
+  evidence_fair_band: number;
 }
 
 export const MODEL: ModelConstants = {
@@ -78,10 +92,14 @@ export const MODEL: ModelConstants = {
   unknown_age_days: 365,
   breadth_per_chain: 0.02,
   breadth_max_extra: 10,
+  evidence_strong_peers: 8,
+  evidence_fair_peers: 3,
+  evidence_strong_band: 6,
+  evidence_fair_band: 20,
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-4';
 
 /** How many pre-token protocols below the watchlist floor the early radar carries, by implied value. */
 export const EARLY_ROWS = 160;
@@ -124,6 +142,7 @@ export interface BoardRow {
     maturity_multiplier: number;
     breadth_multiplier: number;
     age_days: number | null;
+    evidence: 'A' | 'B' | 'C';
   };
   farm_steps: string[];
 }
@@ -150,6 +169,7 @@ export interface RadarRow {
   growth_multiplier: number;
   maturity_multiplier: number;
   breadth_multiplier: number;
+  evidence: 'A' | 'B' | 'C';
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value, not a model's. */
@@ -237,7 +257,7 @@ export interface MarketMultiples {
   globalP25: number;
   globalP75: number;
   peers: number;
-  byCategory: Map<string, { multiple: number; peers: number; median: number; p25: number; p75: number }>;
+  byCategory: Map<string, { multiple: number; peers: number; median: number; p25: number; p75: number; rawP25: number; rawP75: number }>;
 }
 
 /**
@@ -264,13 +284,16 @@ export function marketMultiples(snapshot: Snapshot, model: ModelConstants = MODE
   const globalP75 = ratios.length > 0 ? quantile(ratios, 0.75) : 1;
   // One statistic of a category's peer ratios, pulled toward the same statistic of the whole market
   // by SHRINK_K pseudo-peers and clamped like the median: the quartiles get exactly the median's
-  // treatment, so the range can never be wilder than the market that produced it.
+  // treatment, so the range can never be wilder than the market that produced it. The pull is
+  // geometric (radar-4): the statistic and the market's are averaged in log space, because a
+  // multiple is a ratio and ratios combine by multiplication, not addition — an arithmetic blend
+  // is dragged by the largest ratio in the room, a geometric one only in proportion.
   const shrunkStat = (list: number[], stat: (xs: number[]) => number, globalStat: number): number => {
     const raw = stat(list);
-    const blended = (list.length * raw + model.shrink_k * globalStat) / (list.length + model.shrink_k);
+    const blended = Math.exp((list.length * Math.log(raw) + model.shrink_k * Math.log(globalStat)) / (list.length + model.shrink_k));
     return round4(Math.min(model.multiple_cap, Math.max(model.multiple_floor, blended)));
   };
-  const byCategory = new Map<string, { multiple: number; peers: number; median: number; p25: number; p75: number }>();
+  const byCategory = new Map<string, { multiple: number; peers: number; median: number; p25: number; p75: number; rawP25: number; rawP75: number }>();
   for (const [category, list] of perCategory) {
     byCategory.set(category, {
       multiple: shrunkStat(list, median, global),
@@ -278,18 +301,36 @@ export function marketMultiples(snapshot: Snapshot, model: ModelConstants = MODE
       median: median(list),
       p25: shrunkStat(list, (xs) => quantile(xs, 0.25), globalP25),
       p75: shrunkStat(list, (xs) => quantile(xs, 0.75), globalP75),
+      rawP25: quantile(list, 0.25),
+      rawP75: quantile(list, 0.75),
     });
   }
   return { global: round4(global), globalP25: round4(globalP25), globalP75: round4(globalP75), peers: ratios.length, byCategory };
 }
 
+/**
+ * The evidence behind a price, graded from the two things that make a category multiple
+ * trustworthy: how many tokenised peers stated it, and how far apart those peers sit, read as
+ * the ratio of the category's own first and third quartile multiples before shrinkage (the
+ * market-wide quartiles for a row the global median prices). A is a price the market stated
+ * often and consistently; C is a price one or two peers whispered, a category whose peers
+ * disagree by more than the fair band, or no category price of its own at all. The grade never
+ * moves the ranking; it tells the reader how much of the ranking to believe.
+ */
+export function evidenceGrade(peers: number, rawP25: number, rawP75: number, model: ModelConstants = MODEL): 'A' | 'B' | 'C' {
+  const band = rawP25 > 0 ? rawP75 / rawP25 : Infinity;
+  if (peers >= model.evidence_strong_peers && band <= model.evidence_strong_band) return 'A';
+  if (peers >= model.evidence_fair_peers && band <= model.evidence_fair_band) return 'B';
+  return 'C';
+}
+
 /** The multiple one protocol is priced at, its quartile band, and how many tokenised peers priced it. */
-function multipleFor(market: MarketMultiples, category: string | null): { multiple: number; p25: number; p75: number; peers: number } {
+function multipleFor(market: MarketMultiples, category: string | null): { multiple: number; p25: number; p75: number; peers: number; rawP25: number; rawP75: number } {
   if (category !== null) {
     const entry = market.byCategory.get(category);
-    if (entry !== undefined) return { multiple: entry.multiple, p25: entry.p25, p75: entry.p75, peers: entry.peers };
+    if (entry !== undefined) return { multiple: entry.multiple, p25: entry.p25, p75: entry.p75, peers: entry.peers, rawP25: entry.rawP25, rawP75: entry.rawP75 };
   }
-  return { multiple: market.global, p25: market.globalP25, p75: market.globalP75, peers: market.peers };
+  return { multiple: market.global, p25: market.globalP25, p75: market.globalP75, peers: market.peers, rawP25: market.globalP25, rawP75: market.globalP75 };
 }
 
 /** The multipliers and the implied value one protocol gets under `model` and `market`. */
@@ -298,7 +339,7 @@ export function impliedValue(
   asOf: string,
   model: ModelConstants,
   market: MarketMultiples,
-): { implied: number; impliedLow: number; impliedHigh: number; growthPct: number; growthMult: number; maturityMult: number; breadthMult: number; categoryMultiple: number; multipleP25: number; multipleP75: number; categoryPeers: number; age: number | null } {
+): { implied: number; impliedLow: number; impliedHigh: number; growthPct: number; growthMult: number; maturityMult: number; breadthMult: number; categoryMultiple: number; multipleP25: number; multipleP75: number; categoryPeers: number; age: number | null; evidence: 'A' | 'B' | 'C' } {
   const age = ageDays(asOf, protocol.listed_at);
   const rawGrowth = finite(protocol.change_7d, 0);
   const growthPct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
@@ -306,14 +347,14 @@ export function impliedValue(
   const ageForModel = age ?? model.unknown_age_days;
   const maturityMult = model.maturity_floor + (Math.min(Math.max(ageForModel, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
   const breadthMult = 1 + model.breadth_per_chain * Math.min(Math.max(protocol.chains.length - 1, 0), model.breadth_max_extra);
-  const { multiple, p25, p75, peers } = multipleFor(market, protocol.category);
+  const { multiple, p25, p75, peers, rawP25, rawP75 } = multipleFor(market, protocol.category);
   const adjust = growthMult * maturityMult * breadthMult;
   const implied = Math.max(1, Math.round(protocol.tvl_usd * multiple * adjust));
   // The range: the identical formula at the category's quartile multiples, fenced so the point
   // estimate always sits inside its own band even after rounding and clamping.
   const impliedLow = Math.min(implied, Math.max(1, Math.round(protocol.tvl_usd * p25 * adjust)));
   const impliedHigh = Math.max(implied, Math.max(1, Math.round(protocol.tvl_usd * p75 * adjust)));
-  return { implied, impliedLow, impliedHigh, growthPct, growthMult, maturityMult, breadthMult, categoryMultiple: multiple, multipleP25: p25, multipleP75: p75, categoryPeers: peers, age };
+  return { implied, impliedLow, impliedHigh, growthPct, growthMult, maturityMult, breadthMult, categoryMultiple: multiple, multipleP25: p25, multipleP75: p75, categoryPeers: peers, age, evidence: evidenceGrade(peers, rawP25, rawP75, model) };
 }
 
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
@@ -385,6 +426,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       maturity_multiplier: round4(s.maturityMult),
       breadth_multiplier: round4(s.breadthMult),
       age_days: s.age,
+      evidence: s.evidence,
     },
     farm_steps: farmSteps(s.p, s.age).map(stepText),
   }));
@@ -408,10 +450,13 @@ function usd(n: number): string {
   return Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`;
 }
 
-/** What one transaction costs on a chain: mainnet is dear, L2s and alt-L1s are cheap. */
+/** What one transaction costs on a chain, by the chain's own fee market: mainnet is dear, the big rollups are cents, and the cheap L1s are fractions of a cent to a few cents. */
 function gasFor(chain: string): { setup: number; action: number; weekly: number; asset: string } {
   if (chain === 'Ethereum') return { setup: 15, action: 12, weekly: 6, asset: 'ETH' };
-  if (['Solana', 'Sui', 'Aptos', 'Near', 'Tron', 'TON', 'Sei', 'Injective', 'Stellar'].includes(chain)) {
+  if (['Arbitrum', 'Base', 'Optimism', 'Linea', 'Scroll', 'zkSync Era', 'Mantle', 'Blast', 'Mode', 'Unichain', 'World Chain', 'Ink', 'Soneium', 'Taiko', 'Metis', 'Fraxtal', 'Zora', 'Abstract', 'ApeChain', 'Arbitrum Nova', 'Polygon zkEVM', 'Starknet', 'Boba', 'Mint', 'Swellchain', 'Sophon', 'Lens', 'MetalL2', 'Xai', 'Degen', 'Kroma', 'Cronos zkEVM', 'Immutable zkEVM', 'Astar zkEVM', 'Silicon zkEVM', 're.al'].includes(chain)) {
+    return { setup: 2, action: 0.75, weekly: 0.35, asset: 'ETH' };
+  }
+  if (['Solana', 'Sui', 'Aptos', 'Near', 'Tron', 'TON', 'Sei', 'Injective', 'Stellar', 'Binance', 'Avalanche', 'Polygon', 'Sonic', 'Fantom', 'Celo', 'xDai', 'Cronos', 'Berachain', 'Hyperliquid L1', 'Monad', 'Plasma', 'Flare', 'Kava', 'Moonbeam', 'Moonriver', 'Harmony', 'Aurora', 'CORE', 'Hedera', 'Algorand', 'Cardano', 'Ripple', 'Op_Bnb', 'X Layer', 'Katana', 'Plume Mainnet', 'Hemi', 'Arc', 'Stable', 'Tempo', 'MegaETH', 'Robinhood Chain'].includes(chain)) {
     return { setup: 1, action: 0.5, weekly: 0.25, asset: "the chain's gas token" };
   }
   return { setup: 3, action: 1.5, weekly: 0.75, asset: "ETH or the chain's gas token" };
@@ -663,6 +708,7 @@ export function radarRow(row: BoardRow): RadarRow {
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
     breadth_multiplier: row.model.breadth_multiplier,
+    evidence: row.model.evidence,
   };
 }
 

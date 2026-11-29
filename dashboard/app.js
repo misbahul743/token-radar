@@ -69,9 +69,12 @@
   function chainOf(p) { return p.chains && p.chains.length > 0 ? p.chains[0] : 'its main chain'; }
   function gasFor(chain) {
     if (chain === 'Ethereum') return { setup: 15, action: 12, weekly: 6, asset: 'ETH' };
-    if (['Solana', 'Sui', 'Aptos', 'Near', 'Tron', 'TON', 'Sei', 'Injective', 'Stellar'].indexOf(chain) >= 0) return { setup: 1, action: 0.5, weekly: 0.25, asset: "the chain's gas token" };
+    if (['Arbitrum', 'Base', 'Optimism', 'Linea', 'Scroll', 'zkSync Era', 'Mantle', 'Blast', 'Mode', 'Unichain', 'World Chain', 'Ink', 'Soneium', 'Taiko', 'Metis', 'Fraxtal', 'Zora', 'Abstract', 'ApeChain', 'Arbitrum Nova', 'Polygon zkEVM', 'Starknet', 'Boba', 'Mint', 'Swellchain', 'Sophon', 'Lens', 'MetalL2', 'Xai', 'Degen', 'Kroma', 'Cronos zkEVM', 'Immutable zkEVM', 'Astar zkEVM', 'Silicon zkEVM', 're.al'].indexOf(chain) >= 0) return { setup: 2, action: 0.75, weekly: 0.35, asset: 'ETH' };
+    if (['Solana', 'Sui', 'Aptos', 'Near', 'Tron', 'TON', 'Sei', 'Injective', 'Stellar', 'Binance', 'Avalanche', 'Polygon', 'Sonic', 'Fantom', 'Celo', 'xDai', 'Cronos', 'Berachain', 'Hyperliquid L1', 'Monad', 'Plasma', 'Flare', 'Kava', 'Moonbeam', 'Moonriver', 'Harmony', 'Aurora', 'CORE', 'Hedera', 'Algorand', 'Cardano', 'Ripple', 'Op_Bnb', 'X Layer', 'Katana', 'Plume Mainnet', 'Hemi', 'Arc', 'Stable', 'Tempo', 'MegaETH', 'Robinhood Chain'].indexOf(chain) >= 0) return { setup: 1, action: 0.5, weekly: 0.25, asset: "the chain's gas token" };
     return { setup: 3, action: 1.5, weekly: 0.75, asset: "ETH or the chain's gas token" };
   }
+  function evWord(g) { return g === 'A' ? 'strong' : g === 'B' ? 'fair' : 'thin'; }
+  function evRank(g) { return g === 'A' ? 3 : g === 'B' ? 2 : 1; }
   function capitalFor(p) {
     if (p.tvl_usd >= 2.5e9) return 400;
     if (p.tvl_usd >= 5e8) return 250;
@@ -239,6 +242,7 @@
       else if (key === 'growth') { av = a.change_7d === null ? -Infinity : a.change_7d; bv = b.change_7d === null ? -Infinity : b.change_7d; }
       else if (key === 'age') { av = a.age_days === null ? Infinity : a.age_days; bv = b.age_days === null ? Infinity : b.age_days; }
       else if (key === 'multiple') { av = a.category_multiple; bv = b.category_multiple; }
+      else if (key === 'evidence') { av = evRank(a.evidence); bv = evRank(b.evidence); }
       else { av = a.implied_value_usd; bv = b.implied_value_usd; }
       if (av < bv) return -state.dir;
       if (av > bv) return state.dir;
@@ -261,7 +265,7 @@
     return el('section', { class: 'lede' },
       el('div', null,
         el('h1', { text: 'Pre-token protocols, ranked by what their launch would be worth' }),
-        el('p', { text: 'Every protocol here records no token yet. Each is priced by the multiple the market already pays for tokenised protocols in its own category, read off this same snapshot: TVL x category multiple, adjusted for seven-day growth, for how long it has run tokenless, and for how many chains it spans. The watchlist of ' + DATA.watchlist_size + ' is the floor; the radar adds ' + DATA.early_size + ' early protocols below it. Implied value is a model, not a promise.' })
+        el('p', { text: 'Every protocol here records no token yet. Each is priced by the multiple the market already pays for tokenised protocols in its own category, read off this same snapshot: TVL x category multiple, adjusted for seven-day growth, for how long it has run tokenless, and for how many chains it spans. The watchlist of ' + DATA.watchlist_size + ' is the floor; the radar adds ' + DATA.early_size + ' early protocols below it. Each row is graded A, B or C on the evidence behind its price: how many tokenised peers priced its category, and how far apart those peers sit. Implied value is a model, not a promise.' })
       ),
       el('div', { class: 'facts' },
         el('div', { class: 'fact' }, el('span', { text: 'Watchlist covered' }), el('b', { text: DATA.watchlist_size + ' / ' + DATA.watchlist_size })),
@@ -335,6 +339,7 @@
         el('td', { class: 'num ' + growthClass, text: growth }),
         el('td', { class: 'num', text: fmtAge(r.age_days) }),
         el('td', { class: 'num', text: fmtMult(r.category_multiple) }),
+        el('td', null, el('span', { class: 'tag ev-' + (r.evidence || 'C').toLowerCase(), text: (r.evidence || 'C') + ' ' + evWord(r.evidence) })),
         el('td', null, el('div', { class: 'implied' },
           el('div', { class: 'bar', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(3, Math.round((r.implied_value_usd / max) * 100)) + '%' })),
           el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) }),
@@ -354,6 +359,7 @@
             sortHeader('growth', '7d'),
             sortHeader('age', 'Age'),
             sortHeader('multiple', 'Cat. x'),
+            sortHeader('evidence', 'Evidence'),
             sortHeader('implied', 'Implied value')
           )),
           tbody
@@ -396,13 +402,14 @@
     });
     return el('section', { class: 'panel model' },
       el('h2', { text: 'How implied value is computed' }),
-      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + '. Every protocol that records a market cap in this snapshot gives one mcap/TVL observation. A category is priced at its tokenised peers\' median, pulled toward the global median (' + fmtMult(DATA.global_multiple) + ' across ' + DATA.live_peers + ' peers) by ' + m.shrink_k + ' pseudo-peers and clamped to [' + m.multiple_floor + ', ' + m.multiple_cap + '], so one loud peer cannot set a category\'s price. No protocol name is special-cased.' }),
+      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + '. Every protocol that records a market cap in this snapshot gives one mcap/TVL observation. A category is priced at its tokenised peers\' median, blended with the global median (' + fmtMult(DATA.global_multiple) + ' across ' + DATA.live_peers + ' peers) in log space by ' + m.shrink_k + ' pseudo-peers and clamped to [' + m.multiple_floor + ', ' + m.multiple_cap + ']. Multiples are ratios, so they are averaged geometrically: one wild peer — a category whose only token trades at hundreds of times its TVL — pulls its category toward the market\'s centre in proportion, instead of pinning it to the cap where it would read as the market\'s own price. No protocol name is special-cased.' }),
       el('div', { class: 'formula' },
         'implied = round( tvl x category_multiple x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') x (1 + ' + m.breadth_per_chain + ' x min(chains - 1, ' + m.breadth_max_extra + ')) )'
       ),
       el('div', { class: 'mults' }, multRows),
       el('p', { class: 'sub', text: 'Age is the time since the protocol was first listed: how long it has run with no token. An unlisted age uses ' + m.unknown_age_days + ' days. The early radar scores every pre-token protocol below the watchlist floor and carries the strongest ' + DATA.early_size + ' by implied value.' }),
-      el('p', { class: 'sub', text: 'Each row also carries a range: the same formula priced at its category\'s first and third quartile multiples, shrunk and clamped exactly like the median. The ranking never uses the range; it shows how unevenly the market prices the category, so a single number is never asked to carry more certainty than the snapshot holds.' })
+      el('p', { class: 'sub', text: 'Each row also carries a range: the same formula priced at its category\'s first and third quartile multiples, shrunk and clamped exactly like the median. The ranking never uses the range; it shows how unevenly the market prices the category, so a single number is never asked to carry more certainty than the snapshot holds.' }),
+      el('p', { class: 'sub', text: 'And each row is graded on the evidence behind its price. A: at least ' + m.evidence_strong_peers + ' tokenised peers priced the category and their own quartile multiples sit within x' + m.evidence_strong_band + ' of each other. B: at least ' + m.evidence_fair_peers + ' peers, within x' + m.evidence_fair_band + '. C: anything thinner — one or two peers, a wider disagreement, or no category price of its own, so the global median speaks for it. The grade never moves a rank; it says how much of the rank to believe. The board\'s top rows include C rows, priced off a single peer: the radar shows them, and labels them.' })
     );
   }
 
@@ -471,6 +478,7 @@
       el('div', { class: 'equation' },
         el('div', null, el('span', { text: 'TVL' }), el('b', { class: 'num', text: fmtUsd(row.tvl_usd) })),
         el('div', null, el('span', { text: 'Category multiple (' + row.category_peers + ' tokenised peers)' }), el('b', { class: 'num', text: fmtMult(row.category_multiple) })),
+        el('div', null, el('span', { text: 'Evidence behind this price' }), el('b', { class: 'num', text: (row.evidence || 'C') + ' — ' + evWord(row.evidence) })),
         el('div', null, el('span', { text: 'Seven-day growth' }), el('b', { class: 'num', text: fmtPct(row.change_7d) })),
         el('div', null, el('span', { text: 'Growth multiplier' }), el('b', { class: 'num', text: String(row.growth_multiplier) })),
         el('div', null, el('span', { text: 'Age with no token' }), el('b', { class: 'num', text: fmtAge(row.age_days) })),

@@ -2,7 +2,7 @@
 //
 // What this program does, in order:
 //   1. loads the sealed protocol snapshot (JSON file, or a directory holding snapshot.json),
-//   2. runs the radar-2 model over it to produce the ranked board,
+//   2. runs the radar-4 model over it to produce the ranked board,
 //   3. refuses to hand in a board that the competition gate would reject,
 //   4. writes board.json and the dashboard's data.js into the output directory,
 //   5. copies the static dashboard and the screenshots next to them,
