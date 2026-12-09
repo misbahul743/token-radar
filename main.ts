@@ -2,36 +2,62 @@
 // dashboard bundle, and the submission dossier.
 //
 //   node main.ts --input <snapshot.json>
+//   node main.ts            (grader: reads $MAKEFUN_INPUT_DIR/snapshot.json)
 //
+// Input resolution: --input when given, else $MAKEFUN_INPUT_DIR/snapshot.json,
+// else ./input/snapshot.json next to this file. Repo assets are opened
+// relative to $MAKEFUN_BOT_DIR (or this file's directory), never the cwd.
 // Output goes to $MAKEFUN_OUTPUT_DIR when set, otherwise ./out next to this
 // file. The run is deterministic: the same snapshot always produces the
 // same bytes, because nothing here reads the clock or the network.
 
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { buildBoard, peerSummary, type Snapshot } from './lib/model.ts';
 import { buildDossier } from './vendor/makefun-board.ts';
 
-const repoDir = dirname(fileURLToPath(import.meta.url));
+const repoDir = process.env.MAKEFUN_BOT_DIR
+  ? resolve(process.env.MAKEFUN_BOT_DIR)
+  : dirname(fileURLToPath(import.meta.url));
 
 function inputPathFromArgs(argv: string[]): string {
   const flagIndex = argv.indexOf('--input');
-  if (flagIndex === -1 || !argv[flagIndex + 1]) {
-    throw new Error('usage: node main.ts --input <snapshot.json>');
+  if (flagIndex !== -1) {
+    if (!argv[flagIndex + 1]) {
+      throw new Error('usage: node main.ts --input <snapshot.json>');
+    }
+    return resolve(argv[flagIndex + 1]);
   }
-  return resolve(argv[flagIndex + 1]);
+  if (process.env.MAKEFUN_INPUT_DIR) {
+    return join(resolve(process.env.MAKEFUN_INPUT_DIR), 'snapshot.json');
+  }
+  const fallback = join(repoDir, 'input', 'snapshot.json');
+  if (!existsSync(fallback)) {
+    throw new Error(
+      `snapshot not found: pass --input <snapshot.json>, set MAKEFUN_INPUT_DIR, or place one at ${fallback}`,
+    );
+  }
+  return fallback;
+}
+
+function ensureDir(path: string): void {
+  mkdirSync(path, { recursive: true, mode: 0o755 });
+  chmodSync(path, 0o755);
 }
 
 function writeText(path: string, contents: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, contents);
+  ensureDir(dirname(path));
+  writeFileSync(path, contents, { mode: 0o644 });
+  chmodSync(path, 0o644);
 }
 
 function copyInto(source: string, destination: string): void {
-  mkdirSync(dirname(destination), { recursive: true });
+  ensureDir(dirname(destination));
   copyFileSync(source, destination);
+  // The grader mounts the repo read-only; never propagate its file modes.
+  chmodSync(destination, 0o644);
 }
 
 function main(): void {
@@ -42,7 +68,7 @@ function main(): void {
   const outDir = process.env.MAKEFUN_OUTPUT_DIR
     ? resolve(process.env.MAKEFUN_OUTPUT_DIR)
     : join(repoDir, 'out');
-  mkdirSync(outDir, { recursive: true });
+  ensureDir(outDir);
 
   // The machine-readable board: one object, rows in rank order.
   writeText(join(outDir, 'board.json'), `${JSON.stringify({ rows }, null, 2)}\n`);
@@ -74,7 +100,8 @@ function main(): void {
   }
 
   const dossier = buildDossier(outDir, { text_max_bytes: 500_000 });
-  writeFileSync(join(outDir, 'dossier.json'), dossier);
+  writeFileSync(join(outDir, 'dossier.json'), dossier, { mode: 0o644 });
+  chmodSync(join(outDir, 'dossier.json'), 0o644);
 
   const watchlistCount = rows.filter((row) => snapshot.watchlist.includes(row.slug)).length;
   console.log(
