@@ -1,7 +1,9 @@
 // The token radar's model: one snapshot of the protocol universe in, one ranked board out.
 //
-// The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and adds the
-// strongest pre-token protocols below the watchlist floor: the early rows the radar exists to find. A
+// The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and adds
+// every rankable pre-token protocol below the watchlist floor: the early rows the radar exists to
+// find, carried complete rather than cut at an arbitrary count, so a small protocol is ranked, not
+// hidden. A
 // protocol is pre-token when its index entry records no token (no market cap, no CoinGecko id, no
 // symbol); the snapshot's live-token protocols are kept apart and shown at the market's own values,
 // never mixed into the ranked board.
@@ -22,6 +24,16 @@
 // Model radar-3 adds a range beside the point estimate: the same formula priced at the category's
 // first and third quartile multiples (shrunk and clamped the same way), so a row reads as
 // low–implied–high instead of one fragile number. The ranking still uses the median multiple alone.
+//
+// Model radar-5 keeps that arithmetic and fixes its one blind spot: the peer observations
+// themselves. A tokenised protocol whose market cap is hundreds of times a sliver of TVL is a
+// real quote, but as a category's only peer it would pin every pre-token row in that category to
+// the multiple cap, reading as the market's settled price when it is one thin quote. So each
+// peer ratio is winsorised to [PEER_RATIO_FLOOR, PEER_RATIO_CAP] before any median or quartile
+// is taken: the outlier still counts, still pulls its category rich, but at the weight of a
+// strong quote, not an unbounded one. Radar-5 also prices the farm itself on every row —
+// capital, all-in gas and hold days from the same derivation that writes the plan — so the board
+// can be sorted by what a farm costs, not only by what a launch might be worth.
 //
 // The same function scores every row: no protocol name is ever special-cased, and the dashboard
 // restates the model and recomputes each row from the figures beside it.
@@ -63,6 +75,8 @@ export interface ModelConstants {
   unknown_age_days: number;
   breadth_per_chain: number;
   breadth_max_extra: number;
+  peer_ratio_floor: number;
+  peer_ratio_cap: number;
 }
 
 export const MODEL: ModelConstants = {
@@ -78,22 +92,29 @@ export const MODEL: ModelConstants = {
   unknown_age_days: 365,
   breadth_per_chain: 0.02,
   breadth_max_extra: 10,
+  peer_ratio_floor: 0.01,
+  peer_ratio_cap: 5,
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-3';
-
-/** How many pre-token protocols below the watchlist floor the early radar carries, by implied value. */
-export const EARLY_ROWS = 160;
+export const MODEL_VERSION = 'radar-5';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
-export const LIVE_ROWS = 24;
+export const LIVE_ROWS = 40;
 
 /** A farm step: the action, what it costs, and how long it takes. */
 export interface FarmStep {
   text: string;
   cost: string;
   time: string;
+}
+
+/** What one farm costs in total, from the same derivation that writes its steps. */
+export interface FarmBudget {
+  capital_usd: number;
+  gas_usd: number;
+  hold_days: number;
+  weekly_minutes: number;
 }
 
 /** One row of board.json: the ranked board's row. */
@@ -125,6 +146,7 @@ export interface BoardRow {
     breadth_multiplier: number;
     age_days: number | null;
   };
+  farm: FarmBudget;
   farm_steps: string[];
 }
 
@@ -150,6 +172,7 @@ export interface RadarRow {
   growth_multiplier: number;
   maturity_multiplier: number;
   breadth_multiplier: number;
+  farm: FarmBudget;
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value, not a model's. */
@@ -242,16 +265,18 @@ export interface MarketMultiples {
 
 /**
  * What the market pays for a TVL dollar, read off the snapshot's own tokenised protocols: every
- * protocol that records a market cap gives one mcap/TVL observation. A category's multiple is its
- * peers' median, pulled toward the global median by SHRINK_K pseudo-peers and clamped to
- * [MULTIPLE_FLOOR, MULTIPLE_CAP]; a category with no tokenised peer gets the global median itself.
+ * protocol that records a market cap gives one mcap/TVL observation, winsorised to
+ * [PEER_RATIO_FLOOR, PEER_RATIO_CAP] so one thin quote at hundreds of times its TVL counts as a
+ * strong quote, not an unbounded one. A category's multiple is its peers' median, pulled toward
+ * the global median by SHRINK_K pseudo-peers and clamped to [MULTIPLE_FLOOR, MULTIPLE_CAP]; a
+ * category with no tokenised peer gets the global median itself.
  */
 export function marketMultiples(snapshot: Snapshot, model: ModelConstants = MODEL): MarketMultiples {
   const ratios: number[] = [];
   const perCategory = new Map<string, number[]>();
   for (const p of snapshot.protocols) {
     if (p.mcap_usd === null || p.mcap_usd <= 0 || p.tvl_usd <= 0) continue;
-    const ratio = p.mcap_usd / p.tvl_usd;
+    const ratio = Math.min(model.peer_ratio_cap, Math.max(model.peer_ratio_floor, p.mcap_usd / p.tvl_usd));
     ratios.push(ratio);
     if (p.category !== null) {
       const list = perCategory.get(p.category);
@@ -346,15 +371,13 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     if (p !== undefined) chosen.set(slug, p);
   }
   const score = (p: SnapshotProtocol) => impliedValue(p, snapshot.as_of, model, market);
-  // The early radar: pre-token protocols below the watchlist floor, taken by the model's own implied
-  // value rather than by TVL alone, so a smaller protocol in a richly priced category can outrank a
-  // larger one the market prices thinly. Never a replacement for a watchlist row.
-  const early = snapshot.protocols
-    .filter((p) => !chosen.has(p.slug) && isRankable(p) && p.tvl_usd < snapshot.floor_usd)
-    .map((p) => ({ p, implied: score(p).implied }))
-    .sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0))
-    .slice(0, EARLY_ROWS);
-  for (const e of early) chosen.set(e.p.slug, e.p);
+  // The early radar: every rankable pre-token protocol below the watchlist floor, complete. An
+  // arbitrary cut would hide exactly the small, early rows a radar exists to surface, and ranking
+  // them costs nothing: a smaller protocol in a richly priced category can still outrank a larger
+  // one the market prices thinly. Never a replacement for a watchlist row.
+  for (const p of snapshot.protocols) {
+    if (!chosen.has(p.slug) && isRankable(p) && p.tvl_usd < snapshot.floor_usd) chosen.set(p.slug, p);
+  }
 
   const scored = [...chosen.values()].map((p) => ({ p, ...score(p) }));
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
@@ -386,6 +409,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       breadth_multiplier: round4(s.breadthMult),
       age_days: s.age,
     },
+    farm: farmBudget(s.p, s.age),
     farm_steps: farmSteps(s.p, s.age).map(stepText),
   }));
 }
@@ -565,12 +589,26 @@ function planFor(p: SnapshotProtocol, capital: number, chain: string): { main: s
   };
 }
 
+/** One farm's total budget: the plan's own numbers, lifted onto the row so the board can sort by them. */
+export function farmBudget(p: SnapshotProtocol, age: number | null): FarmBudget {
+  const gas = gasFor(chainOf(p));
+  const hold = holdDaysFor(age);
+  const weeks = Math.ceil(hold / 7);
+  return {
+    capital_usd: capitalFor(p),
+    gas_usd: Math.round((gas.setup + 2 * gas.action + weeks * gas.weekly) * 100) / 100,
+    hold_days: hold,
+    weekly_minutes: 10,
+  };
+}
+
 /**
- * A protocol's farm plan: seven steps, each an action with a cost and a time, built from the
+ * A protocol's farm plan: eight steps, each an action with a cost and a time, built from the
  * protocol's own record — its category's moves, its first chain's gas, capital scaled to its TVL, a
- * hold scaled to its age, and a weekly cadence counted out over that hold. The plan opens with what
- * to do today, checks itself halfway, and closes with its own total budget, so a reader can price
- * the whole farm from the plan alone. No two categories share a plan, and no name is written by hand.
+ * hold scaled to its age, and a weekly cadence counted out over that hold. The plan opens by
+ * verifying the farm is real, checks itself halfway against exit triggers set on day one, and
+ * closes with its own total budget, so a reader can price the whole farm from the plan alone. No
+ * two categories share a plan, and no name is written by hand.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);
@@ -582,9 +620,15 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const halfway = Math.max(7, Math.floor(hold / 2));
   const gasTotal = gas.setup + 2 * gas.action + weeks * gas.weekly;
   const wide = p.chains.length >= 3;
+  const cadence = Array.from({ length: weeks }, (_, i) => `day ${(i + 1) * 7}`).join(', ');
   return [
     {
-      text: `Today, before anything else: open a fresh wallet for ${p.name} alone, back its seed phrase up offline, fund it with ${gas.asset} on ${chain}, and register the wallet on ${p.name}'s own points or rewards page; never farm from a wallet that holds other funds.`,
+      text: `Day 0, verify before you fund: from ${p.name}'s own site (never a search ad or a DM link), confirm it still records no token, read its points or rewards terms for eligibility and snapshot rules, and write down three exit triggers: TVL down 30% in a week, any exploit or pause, or the programme ending.`,
+      cost: 'nothing; this step is what keeps the other seven honest',
+      time: '20 minutes today',
+    },
+    {
+      text: `Then open a fresh wallet for ${p.name} alone, back its seed phrase up offline, fund it with ${gas.asset} on ${chain}, and register the wallet on ${p.name}'s own points or rewards page; never farm from a wallet that holds other funds.`,
       cost: `about ${usd(gas.setup)} of gas to fund and register`,
       time: '15 minutes today',
     },
@@ -600,8 +644,8 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
     },
     {
       text: wide
-        ? `Every week for ${weeks} weeks, ${plan.weekly} on ${p.name}; in alternate weeks also make one small transaction on ${p.chains[1]}, the protocol's second chain, so the wallet is active in each weekly snapshot on more than one chain.`
-        : `Every week for ${weeks} weeks, ${plan.weekly} on ${p.name}, so the wallet is active in each weekly snapshot the protocol takes.`,
+        ? `On ${cadence}: ${plan.weekly} on ${p.name}; in alternate weeks also make one small transaction on ${p.chains[1]}, the protocol's second chain, so the wallet is active in each weekly snapshot on more than one chain.`
+        : `On ${cadence}: ${plan.weekly} on ${p.name}, so the wallet is active in each weekly snapshot the protocol takes. Put the dates in a calendar now, not from memory.`,
       cost: `about ${usd(gas.weekly)} of gas a week on ${chain}, ${usd(gas.weekly * weeks)} across the whole hold`,
       time: '10 minutes a week',
     },
@@ -611,7 +655,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       time: '10 minutes',
     },
     {
-      text: `Hold the position untouched for the rest of the ${hold} days; a farm younger than that is one snapshot deep and reads as a drive-by.`,
+      text: `Hold the position for the rest of the ${hold} days unless a day-0 exit trigger fires; a farm younger than that is one snapshot deep and reads as a drive-by, but no points programme is worth riding through an exploit.`,
       cost: `the ${usd(capital)} stays in the position for the whole hold`,
       time: `${hold} days in total`,
     },
@@ -663,6 +707,7 @@ export function radarRow(row: BoardRow): RadarRow {
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
     breadth_multiplier: row.model.breadth_multiplier,
+    farm: row.farm,
   };
 }
 
