@@ -43,8 +43,20 @@ function inputPathFromArgs(argv: string[]): string {
 }
 
 function ensureDir(path: string): void {
+  // The grader mounts the output dir (root-owned, mode 0777) and runs us as
+  // an unprivileged user, so chmod'ing a pre-existing directory we do not
+  // own fails with EPERM. Only chmod directories this program creates;
+  // subdirectories we create (dashboard/, screenshots/) still get 0755.
+  const existed = existsSync(path);
   mkdirSync(path, { recursive: true, mode: 0o755 });
-  chmodSync(path, 0o755);
+  if (!existed) {
+    try {
+      chmodSync(path, 0o755);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'EPERM' && code !== 'EACCES') throw error;
+    }
+  }
 }
 
 function writeText(path: string, contents: string): void {
