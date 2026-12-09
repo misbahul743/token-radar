@@ -1,8 +1,10 @@
 'use strict';
 
-// Offline board viewer. All data arrives in window.RADAR_DATA from data.js,
-// written next to this file by the entrypoint, so the page works from
-// file:// with no server and no network. Filter, sort, and detail state
+// Offline board viewer. All data arrives in window.RADAR_DATA from
+// ../data.js, written beside the dashboard directory by the entrypoint
+// (never inside it — the dossier is built from dashboard/ alone), so the
+// page works from file:// with no server and no network. Filter, sort,
+// and detail state
 // round-trips through the URL hash, which makes any view linkable and lets
 // screenshots be taken of an exact state.
 
