@@ -1,2 +1,5 @@
+# Generated output from `node main.ts` — rebuilt on every run.
 out/
+
+# Dependencies, if any are ever vendored locally.
 node_modules/

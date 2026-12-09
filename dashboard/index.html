@@ -3,13 +3,136 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Token Radar: pre-token protocols ranked by implied value</title>
+<title>Pre-Token Radar — ranked protocols without a token</title>
+<meta name="description" content="Every rankable pre-token protocol from one snapshot, valued against traded peers and paired with a priced farming plan.">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<a class="skip" href="#board">Skip to the board</a>
-<main id="board" tabindex="-1" aria-busy="true"></main>
-<script src="../data.js"></script>
+<header class="masthead">
+  <div class="masthead-inner">
+    <div>
+      <p class="eyebrow">Pre-token radar</p>
+      <h1>Protocols worth farming before a token exists</h1>
+      <p class="lede" id="lede">Loading the board…</p>
+    </div>
+    <dl class="headline-stats" id="headline-stats"></dl>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="panel queue-panel" aria-labelledby="queue-title">
+    <div class="panel-head">
+      <h2 id="queue-title">This week&rsquo;s farm queue</h2>
+      <p>Five strongest plans, no two from the same category, so one sector cooling off cannot sink the whole week.</p>
+    </div>
+    <ol class="queue" id="queue"></ol>
+    <p class="queue-total" id="queue-total"></p>
+  </section>
+
+  <aside class="panel detail-panel" id="detail-panel" aria-labelledby="detail-title" hidden>
+    <button type="button" class="detail-close" id="detail-close" aria-label="Close detail">&times;</button>
+    <div id="detail-body"></div>
+  </aside>
+
+  <section class="panel board-panel" aria-labelledby="board-title">
+    <div class="panel-head">
+      <h2 id="board-title">The board</h2>
+      <p id="board-count"></p>
+    </div>
+
+    <form class="filters" id="filters">
+      <label>
+        Search
+        <input type="search" id="filter-search" placeholder="Name or slug" autocomplete="off">
+      </label>
+      <label>
+        Segment
+        <select id="filter-segment">
+          <option value="all">Watchlist + early</option>
+          <option value="watchlist">Watchlist only</option>
+          <option value="early">Early only</option>
+        </select>
+      </label>
+      <label>
+        Category
+        <select id="filter-category"></select>
+      </label>
+      <label>
+        Chain
+        <select id="filter-chain"></select>
+      </label>
+      <label>
+        Minimum TVL
+        <select id="filter-tvl">
+          <option value="0">Any size</option>
+          <option value="10000000">$10M+</option>
+          <option value="25000000">$25M+</option>
+          <option value="50000000">$50M+</option>
+          <option value="100000000">$100M+</option>
+          <option value="500000000">$500M+</option>
+        </select>
+      </label>
+      <button type="button" id="filter-reset">Reset filters</button>
+    </form>
+
+    <div class="table-wrap">
+      <table class="board" id="board-table">
+        <thead>
+          <tr>
+            <th><button type="button" data-sort="rank">Rank</button></th>
+            <th><button type="button" data-sort="name">Protocol</button></th>
+            <th><button type="button" data-sort="category">Category</button></th>
+            <th class="num"><button type="button" data-sort="tvl">TVL</button></th>
+            <th class="num"><button type="button" data-sort="implied">Implied value</button></th>
+            <th class="num">Range (p25–p75)</th>
+            <th class="num"><button type="button" data-sort="farm">Farm cost</button></th>
+            <th>Signals</th>
+          </tr>
+        </thead>
+        <tbody id="board-body"></tbody>
+      </table>
+      <p class="empty" id="board-empty" hidden>No protocol matches those filters. Loosen one and the board refills.</p>
+    </div>
+  </section>
+
+  <section class="panel method-panel" aria-labelledby="method-title">
+    <div class="panel-head">
+      <h2 id="method-title">How the numbers are made</h2>
+    </div>
+    <div class="method-grid">
+      <article>
+        <h3>Who gets ranked</h3>
+        <p>A protocol ranks only while it has no tradable token: no market cap and no listed symbol. Custodial exchanges are left out because balances there are not on-chain usage, and versioned redeployments are folded into their parent product. Every watchlist name ranks, and below the TVL floor every other rankable pre-token protocol ranks too, so the early segment is complete rather than sampled.</p>
+      </article>
+      <article>
+        <h3>Where the value comes from</h3>
+        <p>Traded peers in the same category supply a market-cap-to-TVL multiple. Each peer ratio is winsorised into [0.01, 5] so one illiquid quote cannot dominate, and the category median is shrunk toward the global median with a fixed prior weight, so thin categories mostly reflect the whole market until enough peers accumulate. The multiple is capped at 2. Quartiles of the same peer set, shrunk the same way, give the low–high range on every row.</p>
+      </article>
+      <article>
+        <h3>The three adjustments</h3>
+        <p>Growth: half of the weekly TVL change, clamped, so momentum nudges instead of driving. Maturity: a straight discount ramp from 0.60 at launch to 1.00 at three years, because young protocols have survived fewer market regimes. Breadth: two points per extra chain, capped at +20%, for distribution. Implied value is TVL times the category multiple times all three adjustments.</p>
+      </article>
+      <article>
+        <h3>What a farm costs</h3>
+        <p>Capital scales with protocol size, from $50 on the smallest rows to $400 on the largest. Gas is priced per transaction on the home chain — Ethereum mainnet an order of magnitude above rollups — for the transactions the plan actually makes. Holding windows run 30 to 60 days by category, at about ten minutes of attention a week. Every plan starts by verifying a rewards programme exists and fixing three exit triggers before any money moves.</p>
+      </article>
+      <article>
+        <h3>Limits, stated plainly</h3>
+        <p>TVL is a stock, not revenue; two protocols with equal TVL can deserve very different values. Peer multiples inherit whatever mood the market was in on snapshot day. A high implied value says nothing about whether a token will ever exist, whether farming is rewarded, or whether small accounts are included if it is. Treat the board as a shortlist for day-zero verification, not as a promise.</p>
+      </article>
+      <article>
+        <h3>Reading the signals</h3>
+        <p>Tags summarise the same inputs the model used: strong or weak weekly growth, presence across many chains, and protocol age. They are there to explain a ranking at a glance, not to add a second opinion on top of it.</p>
+      </article>
+    </div>
+  </section>
+</main>
+
+<footer class="colophon">
+  <p id="colophon"></p>
+</footer>
+
+<script src="data.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
