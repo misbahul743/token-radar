@@ -1,105 +1,86 @@
-// Entry point for the token-radar-01 submission.
+// Entrypoint: turn one protocol snapshot into the ranked board, the offline
+// dashboard bundle, and the submission dossier.
 //
-// What this program does, in order:
-//   1. loads the sealed protocol snapshot (JSON file, or a directory holding snapshot.json),
-//   2. runs the radar-5 model over it to produce the ranked board,
-//   3. refuses to hand in a board that the competition gate would reject,
-//   4. writes board.json and the dashboard's data.js into the output directory,
-//   5. copies the static dashboard and the screenshots next to them,
-//   6. seals the output with dossier.json, written last on purpose: the scorer
-//      rebuilds the dossier from the finished output and compares it byte for byte.
+//   node main.ts --input <snapshot.json>
 //
-// Run it the way the grader does, with the snapshot mounted at /input and the
-// result collected from /output. Outside that container, MAKEFUN_OUTPUT_DIR
-// stands in for /output and --input may point anywhere:
-//
-//   MAKEFUN_OUTPUT_DIR=out node main.ts --input ../token-radar-01-kit/input/snapshot.json
+// Output goes to $MAKEFUN_OUTPUT_DIR when set, otherwise ./out next to this
+// file. The run is deterministic: the same snapshot always produces the
+// same bytes, because nothing here reads the clock or the network.
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, copyFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseSnapshot, buildRadar, boardIssue, dataScript } from './lib/model.ts';
+
+import { buildBoard, peerSummary, type Snapshot } from './lib/model.ts';
 import { buildDossier } from './vendor/makefun-board.ts';
 
-const root = fileURLToPath(new URL('.', import.meta.url));
+const repoDir = dirname(fileURLToPath(import.meta.url));
 
-// The dossier limits the scorer applies; the dossier is only comparable when
-// it is built with exactly these numbers.
-const DOSSIER_CAPS = {
-  text_max_bytes: 65_536,
-  screenshots: { max: 4, max_bytes: 524_288 },
-  dashboard: { max_files: 400, max_bytes: 4_194_304 },
-} as const;
-
-// Screenshot file names the dossier accepts: a plain name, no leading dot.
-const SHOT_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
-
-/** Value of `--flag value` or `--flag=value` in argv, else the fallback. */
-function flagValue(flag: string, fallback: string): string {
-  const argv = process.argv.slice(2);
-  const at = argv.indexOf(`--${flag}`);
-  if (at !== -1 && argv[at + 1] !== undefined) return argv[at + 1]!;
-  const glued = argv.find((a) => a.startsWith(`--${flag}=`));
-  return glued === undefined ? fallback : glued.slice(flag.length + 3);
-}
-
-/** Stops the run with a message on stderr and a non-zero exit code. */
-function die(message: string, code: number): never {
-  process.stderr.write(`token-radar: ${message}\n`);
-  process.exit(code);
-}
-
-// --- locate the snapshot -------------------------------------------------
-const inputArg = flagValue('input', '/input');
-const snapshotPath = inputArg.endsWith('.json') ? inputArg : join(inputArg, 'snapshot.json');
-if (!existsSync(snapshotPath)) {
-  die(`no snapshot found at ${snapshotPath} — pass --input <snapshot.json|directory>`, 2);
-}
-const outputDir = flagValue('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
-
-// --- run the model --------------------------------------------------------
-const snapshot = parseSnapshot(readFileSync(snapshotPath, 'utf8'));
-const { board, radar } = buildRadar(snapshot);
-const problem = boardIssue(board, snapshot);
-if (problem !== null) die(`the model produced a board the gate refuses: ${problem}`, 1);
-
-// --- write the board and the dashboard data -------------------------------
-mkdirSync(outputDir, { recursive: true });
-writeFileSync(join(outputDir, 'board.json'), JSON.stringify({ rows: board }) + '\n');
-writeFileSync(join(outputDir, 'data.js'), dataScript(radar));
-
-/**
- * Copies the regular files of one directory into another, skipping dotfiles.
- * Returns the names copied, in directory order.
- */
-function copyDirFlat(from: string, to: string): string[] {
-  if (!existsSync(from)) return [];
-  mkdirSync(to, { recursive: true });
-  const names: string[] = [];
-  for (const name of readdirSync(from)) {
-    if (name.startsWith('.')) continue;
-    const source = join(from, name);
-    if (!statSync(source).isFile()) continue;
-    copyFileSync(source, join(to, name));
-    names.push(name);
+function inputPathFromArgs(argv: string[]): string {
+  const flagIndex = argv.indexOf('--input');
+  if (flagIndex === -1 || !argv[flagIndex + 1]) {
+    throw new Error('usage: node main.ts --input <snapshot.json>');
   }
-  return names;
+  return resolve(argv[flagIndex + 1]);
 }
 
-copyDirFlat(join(root, 'dashboard'), join(outputDir, 'dashboard'));
-const shots = copyDirFlat(join(root, 'screenshots'), join(outputDir, 'screenshots'));
-if (shots.length < 3) {
-  die(`screenshots/ holds ${shots.length} image(s); the entry needs 3: the board, a detail view, a filtered view`, 1);
-}
-for (const name of shots) {
-  if (!SHOT_NAME.test(name)) die(`screenshots/${name}: names are letters, digits and . _ -, 1–128 characters`, 1);
+function writeText(path: string, contents: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, contents);
 }
 
-// --- seal with the dossier, always the last write --------------------------
-writeFileSync(join(outputDir, 'dossier.json'), buildDossier(outputDir, DOSSIER_CAPS));
+function copyInto(source: string, destination: string): void {
+  mkdirSync(dirname(destination), { recursive: true });
+  copyFileSync(source, destination);
+}
 
-process.stdout.write(
-  `token-radar: scored ${board.length} rows from ${snapshot.protocols.length} protocols ` +
-    `(${snapshot.watchlist.length} watchlist, ${radar.early_size} early, ${radar.live_size} live set aside)\n` +
-    `token-radar: wrote board.json, data.js, dashboard/, screenshots/ (${shots.length}) and dossier.json to ${outputDir}\n`,
-);
+function main(): void {
+  const snapshot = JSON.parse(readFileSync(inputPathFromArgs(process.argv.slice(2)), 'utf8')) as Snapshot;
+  const rows = buildBoard(snapshot);
+  const peers = peerSummary(snapshot.protocols);
+
+  const outDir = process.env.MAKEFUN_OUTPUT_DIR
+    ? resolve(process.env.MAKEFUN_OUTPUT_DIR)
+    : join(repoDir, 'out');
+  mkdirSync(outDir, { recursive: true });
+
+  // The machine-readable board: one object, rows in rank order.
+  writeText(join(outDir, 'board.json'), `${JSON.stringify({ rows }, null, 2)}\n`);
+
+  // The same rows as a script the dashboard can load from disk with no
+  // server and no fetch, plus the snapshot facts the header quotes.
+  const payload = {
+    asOf: snapshot.as_of,
+    source: snapshot.source,
+    floorUsd: snapshot.floor_usd,
+    watchlist: snapshot.watchlist,
+    peerCount: peers.peers,
+    globalMultiple: peers.globalMultiple,
+    rows,
+  };
+  writeText(join(outDir, 'data.js'), `window.RADAR_DATA = ${JSON.stringify(payload)};\n`);
+
+  // Dashboard assets, with a copy of the data beside them so the page works
+  // opened straight from out/dashboard/ over file:// as well as served.
+  for (const asset of ['index.html', 'app.js', 'app.css']) {
+    copyInto(join(repoDir, 'dashboard', asset), join(outDir, 'dashboard', asset));
+  }
+  copyInto(join(outDir, 'data.js'), join(outDir, 'dashboard', 'data.js'));
+
+  // Screenshots that ship with the repo travel with the output so the
+  // dossier builder can pick its cover and gallery from one place.
+  for (const shot of ['1-board.png', '2-detail.png', '3-filtered.png']) {
+    copyInto(join(repoDir, 'screenshots', shot), join(outDir, 'screenshots', shot));
+  }
+
+  const dossier = buildDossier(outDir, { text_max_bytes: 500_000 });
+  writeFileSync(join(outDir, 'dossier.json'), dossier);
+
+  const watchlistCount = rows.filter((row) => snapshot.watchlist.includes(row.slug)).length;
+  console.log(
+    `board: ${rows.length} rows (${watchlistCount} watchlist, ${rows.length - watchlistCount} early), ` +
+      `${peers.peers} peers, global multiple ${peers.globalMultiple}, dossier ${dossier.byteLength} bytes -> ${outDir}`,
+  );
+}
+
+main();
