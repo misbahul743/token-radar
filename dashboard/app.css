@@ -65,7 +65,7 @@ a { color: var(--accent); }
 .brand-name { font-family: var(--font-num); font-size: 13px; letter-spacing: 0.14em; color: var(--accent); }
 .top-meta { display: flex; flex-wrap: wrap; gap: var(--step-3); justify-content: flex-end; color: var(--muted); font-size: 13px; }
 .top-meta span { white-space: nowrap; }
-.lede { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.65fr); gap: var(--step-6); padding: var(--step-6) 0 var(--step-5); }
+.lede { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.65fr); gap: var(--step-6); padding: var(--step-5) 0 var(--step-4); }
 .lede p { color: var(--muted); max-width: 64ch; margin-top: var(--step-2); }
 .facts { display: grid; gap: var(--step-2); align-content: start; border-left: 1px solid var(--border); padding-left: var(--step-5); }
 .fact { display: flex; align-items: baseline; justify-content: space-between; gap: var(--step-3); }
@@ -80,9 +80,9 @@ a { color: var(--accent); }
 .field label, .field .sub { color: var(--muted); font-size: 12px; }
 .field input, .field select {
   min-height: 36px; padding: 0 var(--step-3); border: 1px solid var(--border); border-radius: var(--radius-control);
-  background: var(--panel); min-width: 170px; color: var(--ink);
+  background: var(--panel); min-width: 146px; color: var(--ink);
 }
-.field input { min-width: 260px; }
+.field input { min-width: 208px; }
 .field input::placeholder { color: var(--faint); }
 .tabs { display: flex; gap: var(--step-1); padding: 3px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--panel); }
 .tabs button { min-height: 30px; padding: 0 var(--step-3); border: 0; border-radius: 6px; background: transparent; color: var(--muted); }
@@ -112,6 +112,26 @@ td.rank.top { color: var(--gold); font-weight: 700; }
 }
 .tag.watch { background: rgba(227, 185, 89, 0.14); color: var(--gold); border: 1px solid rgba(227, 185, 89, 0.35); }
 .tag.early { background: rgba(61, 220, 151, 0.1); color: var(--accent); border: 1px solid rgba(61, 220, 151, 0.3); }
+.tag.sig-rise, .tag.sig-wide { background: rgba(61, 220, 151, 0.08); color: var(--accent); border: 1px solid rgba(61, 220, 151, 0.25); margin-left: 4px; }
+.tag.sig-est { background: rgba(227, 185, 89, 0.08); color: var(--gold); border: 1px solid rgba(227, 185, 89, 0.3); margin-left: 4px; }
+.tag.sig-new { background: rgba(140, 180, 255, 0.1); color: #9db8e8; border: 1px solid rgba(140, 180, 255, 0.3); margin-left: 4px; }
+.tag.sig-fade { background: rgba(255, 125, 110, 0.08); color: var(--negative); border: 1px solid rgba(255, 125, 110, 0.28); margin-left: 4px; }
+.farmcell { display: grid; gap: 2px; white-space: nowrap; }
+.queue { padding: var(--step-4) 0 var(--step-2); border-top: 1px solid var(--border); }
+.queue-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--step-2) var(--step-4); margin-bottom: var(--step-3); }
+.queue-head h2 { font-size: 17px; }
+.queue-head .sub { max-width: 78ch; }
+.queue-cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--step-3); }
+.qcard {
+  display: grid; gap: 3px; align-content: start; text-align: left; padding: var(--step-3) var(--step-4);
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-panel); color: var(--ink);
+}
+.qcard:hover { border-color: var(--accent-dim); background: rgba(61, 220, 151, 0.05); }
+.qcard b { font-weight: 600; line-height: 1.25; }
+.qrank { color: var(--gold); font-size: 12px; }
+.qvalue { color: var(--accent); font-size: 13px; }
+.chips { display: flex; flex-wrap: wrap; gap: var(--step-2); margin-bottom: var(--step-3); }
+.chip { padding: 3px 9px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel-2); color: var(--ink); font-size: 12px; }
 .sub { color: var(--muted); font-size: 12px; }
 .pos { color: var(--accent); }
 .neg { color: var(--negative); }
@@ -182,6 +202,7 @@ td.rank.top { color: var(--gold); font-weight: 700; }
   .lede { grid-template-columns: 1fr; gap: var(--step-4); }
   .facts { border-left: 0; border-top: 1px solid var(--border); padding-left: 0; padding-top: var(--step-4); }
   .field input { min-width: 0; width: 100%; }
+  .queue-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
